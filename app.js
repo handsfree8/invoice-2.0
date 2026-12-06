@@ -114,6 +114,23 @@
   // Tracks an already-saved invoice loaded from history, so re-downloading it
   // doesn't insert a duplicate row. null = this is a brand-new invoice.
   let loadedInvoiceId = null;
+  // Fingerprint of the form as last saved/loaded, so Email Invoice only sends
+  // an invoice that matches what is recorded in history. null = not saved.
+  let savedSnapshot = null;
+  function invoiceSnapshot() {
+    const d = collectData();
+    return JSON.stringify({
+      invoice: d.invoice,
+      items: d.items.filter(it => it.description),
+      warrantyDisclaimer: d.warrantyDisclaimer,
+    });
+  }
+  // Returns an error message if the current form can't be emailed yet.
+  function unsavedInvoiceProblem() {
+    if (!loadedInvoiceId || !savedSnapshot) return 'Save the invoice first — only saved invoices can be emailed.';
+    if (invoiceSnapshot() !== savedSnapshot) return 'You have unsaved changes — click Save before emailing.';
+    return '';
+  }
 
   let invoicePrefilled = false;
 
@@ -311,6 +328,8 @@
       // with a valid session, which silently skipped the save.
       const { data: sessionData } = await supabase.auth.getSession();
       const user = sessionData && sessionData.session && sessionData.session.user;
+      // Taken before any await so edits typed while saving count as unsaved.
+      const snapshotAtSave = invoiceSnapshot();
       if (!user) {
         showToast('Not signed in — please log in to save.');
         return;
@@ -370,6 +389,7 @@
 
       // Remember this invoice so further saves update it instead of duplicating.
       loadedInvoiceId = invoiceId;
+      savedSnapshot = snapshotAtSave;
 
       showToast(isUpdate
         ? `Invoice ${data.invoice.number || ''} updated ✓`
@@ -1493,6 +1513,7 @@
     };
 
     loadData(payload);
+    savedSnapshot = isDuplicate ? null : invoiceSnapshot();
 
     // Switch to the Invoice tab so the user can review/edit/regenerate
     document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
@@ -2053,6 +2074,8 @@
     const data = collectData();
     const problems = validateInvoice(data);
     if (problems.length) { showToast(problems[0]); return; }
+    const unsaved = unsavedInvoiceProblem();
+    if (unsaved) { showToast(unsaved); return; }
     emailToEl.value = linkedClientEmail ||
       (allProperties.find(p => p.id === linkedPropertyId)?.client_email) || '';
     emailErrEl.textContent = '';
@@ -2079,6 +2102,8 @@
     try {
       const to = emailToEl.value.trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { emailErrEl.textContent = 'Enter a valid email address.'; return; }
+      const unsaved = unsavedInvoiceProblem();
+      if (unsaved) { emailErrEl.textContent = unsaved; return; }
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
       if (!token) { emailErrEl.textContent = 'Your session expired — sign in again.'; return; }
@@ -2126,6 +2151,7 @@
   /* ── New invoice — clears the form for a fresh, unsaved invoice ─ */
   $('#btn-new-invoice').addEventListener('click', async () => {
     loadedInvoiceId = null;
+    savedSnapshot = null;
     linkedTicketId = null;
     linkedPropertyId = null;
     linkedClientEmail = '';
