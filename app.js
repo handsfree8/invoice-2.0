@@ -2070,6 +2070,57 @@
     emailOpenBtn.focus();
   }
 
+  const emailSubjectEl = $('#email-subject');
+  const emailMessageEl = $('#email-message');
+
+  function firstName(client) {
+    const word = String(client || '').trim().split(/\s+/)[0];
+    return word ? word.charAt(0).toUpperCase() + word.slice(1) : '';
+  }
+
+  function fmtLongDate(yyyy_mm_dd) {
+    const d = new Date(yyyy_mm_dd + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  // The app does not keep the loaded invoice's payment_status, so terms decide.
+  function isPaidInvoice(data) {
+    return /paid/i.test(data.invoice.terms);
+  }
+
+  function buildDefaultEmail(data, calc) {
+    const { number, serviceAddress } = data.invoice;
+    const date = fmtLongDate(data.invoice.date);
+    const itemLines = data.items
+      .filter(it => it.description)
+      .map(it => `- ${it.description}: ${currency.format(it.qty * it.price)}`);
+
+    const message = [
+      `Hi ${firstName(data.invoice.client) || 'there'},`,
+      '',
+      `Thank you for choosing Rose Legacy Home Solutions. Attached is invoice ${number}` +
+        (serviceAddress ? ` for the work at ${serviceAddress}` : '') +
+        (date ? ` on ${date}` : '') + '.',
+      '',
+      ...(itemLines.length ? [...itemLines, `Total: ${currency.format(calc.total)}`, ''] : []),
+      isPaidInvoice(data)
+        ? 'Our records show this invoice as paid. Thank you!'
+        : 'You can pay by Zelle to (816) 298-4828 (Rose Legacy Home Solutions) with no fees, or by cash or check. Please add the invoice number in the memo.',
+      '',
+      'If you have any questions, just reply to this email or call (816) 298-4828.',
+      '',
+      'Best regards,',
+      'Rose Legacy Home Solutions',
+    ].join('\n');
+
+    return { subject: `Invoice ${number} — Rose Legacy Home Solutions`, message };
+  }
+
+  $('#btn-email-reset').addEventListener('click', () => {
+    emailMessageEl.value = buildDefaultEmail(collectData(), computeTotals()).message;
+  });
+
   emailOpenBtn.addEventListener('click', () => {
     const data = collectData();
     const problems = validateInvoice(data);
@@ -2079,6 +2130,9 @@
     emailToEl.value = linkedClientEmail ||
       (allProperties.find(p => p.id === linkedPropertyId)?.client_email) || '';
     emailErrEl.textContent = '';
+    const draft = buildDefaultEmail(data, computeTotals());
+    emailSubjectEl.value = draft.subject;
+    emailMessageEl.value = draft.message;
     $('#email-modal-sub').textContent =
       `Invoice ${data.invoice.number || ''} for ${data.invoice.client || 'client'} — the PDF will be attached.`;
     emailBackdrop.style.display = 'flex';
@@ -2122,6 +2176,11 @@
           invoiceNumber: data.invoice.number,
           clientName: data.invoice.client,
           total: currency.format(calc.total),
+          subject: emailSubjectEl.value,
+          message: emailMessageEl.value,
+          invoiceDate: fmtLongDate(data.invoice.date),
+          serviceAddress: data.invoice.serviceAddress,
+          status: isPaidInvoice(data) ? 'paid' : 'due',
         }),
       });
       const body = await res.json().catch(() => ({}));

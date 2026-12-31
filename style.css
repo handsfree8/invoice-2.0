@@ -1007,6 +1007,10 @@ input.row-check { width: 16px; height: 16px; cursor: pointer; accent-color: var(
   margin: 0 0 6px 0;
 }
 .consolidate-modal-sub { color: var(--text-muted); font-size: 13px; margin: 0 0 24px 0; }
+#email-modal-backdrop .field + .field { margin-top: 12px; }
+.email-reset-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.email-reset-row .btn { flex-shrink: 0; }
+.email-hint { color: var(--text-muted); font-size: 12px; }
 .consolidate-breakdown {
   border: 1px solid var(--border);
   border-radius: 10px;
