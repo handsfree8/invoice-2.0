@@ -631,6 +631,18 @@
         <span class="field-label">Send to</span>
         <input id="email-to" type="email" class="field-input" placeholder="client@example.com" autocomplete="email"/>
       </label>
+      <label class="field">
+        <span class="field-label">Subject</span>
+        <input id="email-subject" type="text" class="field-input" maxlength="150"/>
+      </label>
+      <label class="field">
+        <span class="field-label">Message</span>
+        <textarea id="email-message" class="field-input textarea" rows="11" maxlength="5000"></textarea>
+      </label>
+      <div class="email-reset-row">
+        <button type="button" id="btn-email-reset" class="btn btn-ghost btn-sm">Reset message</button>
+        <span class="email-hint">Edit anything before sending. The invoice PDF is attached automatically.</span>
+      </div>
       <p id="email-error" style="color:#b91c1c;font-size:13px;margin:8px 0 0;min-height:1em;"></p>
       <div class="consolidate-actions">
         <button class="btn btn-ghost" id="btn-email-cancel" type="button">Cancel</button>
