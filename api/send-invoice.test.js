@@ -93,7 +93,7 @@ test('sends via Resend with attachment, from, reply_to, escaped html', async () 
   assert.strictEqual(payload.from, 'Rose Legacy Home Solutions <no-reply@roselegacyhs.com>');
   assert.strictEqual(payload.reply_to, 'roselegacyhs@icloud.com');
   assert.deepStrictEqual(payload.to, ['client@example.com']);
-  assert.strictEqual(payload.subject, 'Invoice INV-1001 from Rose Legacy Home Solutions');
+  assert.strictEqual(payload.subject, 'Invoice INV-1001 — Rose Legacy Home Solutions');
   assert.strictEqual(payload.attachments[0].filename, 'invoice-INV-1001.pdf');
   assert.strictEqual(payload.attachments[0].content, goodBody.pdfBase64);
   assert.ok(payload.html.includes('Jane &lt;Doe&gt;'));
@@ -136,7 +136,7 @@ test('caps invoice number at 50 chars', async () => {
   await handler(req({ body: { ...goodBody, invoiceNumber: long } }), res);
   const payload = JSON.parse(calls.find(c => c.url === 'https://api.resend.com/emails').opts.body);
   assert.strictEqual(payload.attachments[0].filename, `invoice-${'A'.repeat(50)}.pdf`);
-  assert.strictEqual(payload.subject, `Invoice ${'A'.repeat(50)} from Rose Legacy Home Solutions`);
+  assert.strictEqual(payload.subject, `Invoice ${'A'.repeat(50)} — Rose Legacy Home Solutions`);
 });
 
 test('403 when signed-in user is not on the sender allowlist', async () => {
@@ -154,4 +154,98 @@ test('500 and never sends when ALLOWED_SENDER_EMAILS is unset', async () => {
   assert.strictEqual(res.statusCode, 500);
   assert.deepStrictEqual(res.body, { error: 'Email sending is not configured on the server' });
   assert.strictEqual(calls.find(c => c.url === 'https://api.resend.com/emails'), undefined, 'Resend not called');
+});
+
+// Sends a request with body overrides and returns the response plus the Resend payload (if any).
+async function send(over = {}) {
+  const res = mockRes(); const calls = mockFetch();
+  await handler(req({ body: { ...goodBody, ...over } }), res);
+  const call = calls.find(c => c.url === 'https://api.resend.com/emails');
+  return { res, payload: call ? JSON.parse(call.opts.body) : null };
+}
+
+test('uses custom subject and message in subject, html and text', async () => {
+  const { res, payload } = await send({ subject: '  Your roof repair  ', message: 'Hi Jane,\r\nThanks & see you.\nBye' });
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(payload.subject, 'Your roof repair');
+  assert.ok(payload.html.includes('Hi Jane,<br>Thanks &amp; see you.<br>Bye'));
+  assert.ok(payload.text.startsWith('Hi Jane,\nThanks & see you.\nBye\n\n'));
+});
+
+test('caps subject at 150 chars and replaces control characters', async () => {
+  const { payload } = await send({ subject: 'A\r\nBcc:\tx\u0000y' });
+  assert.strictEqual(payload.subject, 'A  Bcc: x y');
+  const long = await send({ subject: 'S'.repeat(200) });
+  assert.strictEqual(long.payload.subject, 'S'.repeat(150));
+});
+
+test('empty or non-string subject falls back to the default', async () => {
+  for (const subject of ['', '   ', '\n\t', 42]) {
+    const { payload } = await send({ invoiceNumber: '000123', subject });
+    assert.strictEqual(payload.subject, 'Invoice 000123 — Rose Legacy Home Solutions');
+  }
+});
+
+test('rejects a message over 5000 chars and sends nothing', async () => {
+  const { res, payload } = await send({ message: 'm'.repeat(5001) });
+  assert.strictEqual(res.statusCode, 400);
+  assert.deepStrictEqual(res.body, { error: 'Message is too long' });
+  assert.strictEqual(payload, null);
+});
+
+test('accepts 5000 chars counted after CRLF normalization', async () => {
+  const { res } = await send({ message: 'a\r\n'.repeat(2500) });
+  assert.strictEqual(res.statusCode, 200);
+});
+
+test('status pill is Paid only for paid', async () => {
+  const paid = await send({ status: 'paid' });
+  assert.ok(paid.payload.html.includes('>Paid<'));
+  assert.ok(!paid.payload.html.includes('Payment due'));
+  for (const status of [undefined, 'due', 'PAID', 'nope']) {
+    const { payload } = await send({ status });
+    assert.ok(payload.html.includes('>Payment due<'));
+    assert.ok(!payload.html.includes('>Paid<'));
+  }
+});
+
+test('escapes HTML in message and summary fields', async () => {
+  const evil = '<img src=x onerror=alert(1)>';
+  const { payload } = await send({ message: evil, invoiceDate: '<b>d', serviceAddress: '<i>a', total: '<u>t' });
+  assert.ok(payload.html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  for (const raw of ['<img', '<b>', '<i>', '<u>']) assert.ok(!payload.html.includes(raw), raw);
+});
+
+test('default message is used when none is given', async () => {
+  const { payload } = await send({ clientName: '', total: '', message: '  \n ' });
+  assert.ok(payload.text.startsWith([
+    'Hello there,', '',
+    'Please find attached invoice INV-1001 from Rose Legacy Home Solutions.', '',
+    'If you have any questions, just reply to this email or call (816) 298-4828.', '',
+    'Thank you for your business!',
+  ].join('\n') + '\n\n'));
+  assert.ok(payload.html.includes('Hello there,<br>'));
+  const named = await send({ clientName: 'Sam' });
+  assert.ok(named.payload.text.startsWith('Hello Sam,\n'));
+  assert.ok(named.payload.text.includes('from Rose Legacy Home Solutions for $1,250.00.'));
+});
+
+test('renders date and service address when given, omits them when empty', async () => {
+  const full = await send({ invoiceDate: 'D'.repeat(60), serviceAddress: 'S'.repeat(250), message: 'hi' });
+  assert.ok(full.payload.html.includes(`>${'D'.repeat(40)}<`));
+  assert.ok(full.payload.html.includes(`>${'S'.repeat(200)}<`));
+  assert.ok(full.payload.html.includes('Service address'));
+  assert.strictEqual(full.payload.text,
+    `hi\n\nInvoice INV-1001 · ${'D'.repeat(40)} · $1,250.00\nRose Legacy Home Solutions · (816) 298-4828`);
+  const bare = await send({ total: '', message: 'hi' });
+  for (const label of ['>Date<', '>Total<', 'Service address']) assert.ok(!bare.payload.html.includes(label), label);
+  assert.strictEqual(bare.payload.text, 'hi\n\nInvoice INV-1001\nRose Legacy Home Solutions · (816) 298-4828');
+});
+
+test('exports the builders, and the email has no gradients', () => {
+  const data = { message: 'x', invoiceNumber: '1', invoiceDate: '', total: '', status: 'due', serviceAddress: '' };
+  const html = handler.buildHtml(data);
+  assert.ok(html.includes('max-width:600px'));
+  assert.ok(!html.includes('gradient'));
+  assert.ok(handler.buildText(data).startsWith('x\n\nInvoice 1\n'));
 });
