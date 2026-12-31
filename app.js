@@ -2084,9 +2084,19 @@
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
-  // The app does not keep the loaded invoice's payment_status, so terms decide.
-  function isPaidInvoice(data) {
-    return /paid/i.test(data.invoice.terms);
+  // Real payment status of the saved invoice, read from Supabase when the modal
+  // opens (Email requires a saved invoice). The Terms field is free text and
+  // defaults to "Paid in full", so it can't be trusted for this.
+  let emailInvoicePaid = false;
+  async function fetchInvoicePaid() {
+    if (!loadedInvoiceId) return false;
+    const { data: row, error } = await supabase
+      .from('invoices').select('payment_status').eq('id', loadedInvoiceId).single();
+    if (error) { console.error('Load payment status failed:', error); return false; }
+    return row?.payment_status === 'paid';
+  }
+  function isPaidInvoice() {
+    return emailInvoicePaid;
   }
 
   function buildDefaultEmail(data, calc) {
@@ -2104,7 +2114,7 @@
         (date ? ` on ${date}` : '') + '.',
       '',
       ...(itemLines.length ? [...itemLines, `Total: ${currency.format(calc.total)}`, ''] : []),
-      isPaidInvoice(data)
+      isPaidInvoice()
         ? 'Our records show this invoice as paid. Thank you!'
         : 'You can pay by Zelle to (816) 298-4828 (Rose Legacy Home Solutions) with no fees, or by cash or check. Please add the invoice number in the memo.',
       '',
@@ -2121,12 +2131,13 @@
     emailMessageEl.value = buildDefaultEmail(collectData(), computeTotals()).message;
   });
 
-  emailOpenBtn.addEventListener('click', () => {
+  emailOpenBtn.addEventListener('click', async () => {
     const data = collectData();
     const problems = validateInvoice(data);
     if (problems.length) { showToast(problems[0]); return; }
     const unsaved = unsavedInvoiceProblem();
     if (unsaved) { showToast(unsaved); return; }
+    emailInvoicePaid = await fetchInvoicePaid();
     emailToEl.value = linkedClientEmail ||
       (allProperties.find(p => p.id === linkedPropertyId)?.client_email) || '';
     emailErrEl.textContent = '';
@@ -2180,7 +2191,7 @@
           message: emailMessageEl.value,
           invoiceDate: fmtLongDate(data.invoice.date),
           serviceAddress: data.invoice.serviceAddress,
-          status: isPaidInvoice(data) ? 'paid' : 'due',
+          status: isPaidInvoice() ? 'paid' : 'due',
         }),
       });
       const body = await res.json().catch(() => ({}));
